@@ -6,6 +6,8 @@
 //!   dg2-auto           back to the firmware's stock curve
 //!   dg2-test           stock -> 50% -> 80% -> 40% -> stock, logging RPM
 //!   peek|watch|watchr|scan|corr   read-only register inspection
+//!   oc-probe           read-only: does this card answer the Arc overclock
+//!                      (VF-curve) PCODE reads? Fixed allowlist, no writes.
 
 use arc_fan::curve::fixed as dg2_flat_table;
 use arc_fan::pcode::{Error as PcodeError, Mmio, PCODE_DATA0, PCODE_DATA1, PCODE_MAILBOX};
@@ -56,6 +58,7 @@ fn main() {
             report(mmio.commit(&dg2_flat_table(pct)));
         }
         "dg2-test" => dg2_test(&mmio, &dev),
+        "oc-probe" => oc_probe(&mmio),
         "peek" => {
             for a in &args[1..] {
                 let off = usize::from_str_radix(a.trim_start_matches("0x"), 16).expect("hex offset");
@@ -226,4 +229,36 @@ fn dg2_test(m: &Mmio, dev: &std::path::Path) {
     phase("flat 40%", dg2_flat_table(40), 20);
     phase("stock (count 0)", vec![], 10);
     let _ = std::fs::write(&ctl, saved.trim());
+}
+
+/// Read-only survey of the overclocking mailbox. Every request here is a
+/// READ on the Battlemage OC interface (exzile/intel-arc-pro-fan-control,
+/// kernel/xe_gt_oc.c) or a read xe itself issues; nothing is written. DG2
+/// answers unknown commands with success and zeros, so the controls matter:
+/// a known read (fused P0/Pn), and a table/command that cannot exist.
+fn oc_probe(m: &Mmio) {
+    let show = |label: &str, r: Result<(u32, u32), PcodeError>| match r {
+        Ok((a, b)) => println!("  {label:<40} ok  d0={a:#010x} d1={b:#010x}"),
+        Err(e) => println!("  {label:<40} err {e}"),
+    };
+    println!("controls:");
+    show("0x7E/0   PCODE init status (xe reads)", m.mailbox(0x7E, 0, 0, 0, 0));
+    show("0x6E/0   fused P0 (xe FREQUENCY_CONFIG)", m.mailbox(0x6E, 0, 0, 0, 0));
+    show("0x6E/1   fused Pn", m.mailbox(0x6E, 1, 0, 0, 0));
+    show("0xEE/0   bogus command", m.mailbox(0xEE, 0, 0, 0, 0));
+    show("0x5D/8/0x7F  VF read, bogus table", m.mailbox(0x5D, 0x8, 0x7F, 0, 0));
+    println!("late binding / OC reads:");
+    show("0x5C/0   LATE_BINDING capability", m.mailbox(0x5C, 0, 0, 0, 0));
+    show("0x5E/5/0x17  memory speed (BMG)", m.mailbox(0x5E, 0x5, 0x17, 0, 0));
+    show("0x5E/5/0x49  temp limit (BMG)", m.mailbox(0x5E, 0x5, 0x49, 0, 0));
+    println!("VF curve, table 3 (BMG: d0 = mV << 8 | index):");
+    for idx in 0u32..86 {
+        match m.mailbox(0x5D, 0x8, 3, idx, 0) {
+            Ok((a, b)) => println!("  [{idx:>2}] d0={a:#010x} d1={b:#010x}  mV?={}  idx?={}", a >> 8 & 0xFFFF, a & 0xFF),
+            Err(e) => {
+                println!("  [{idx:>2}] err {e}");
+                if idx > 2 { break; }
+            }
+        }
+    }
 }
