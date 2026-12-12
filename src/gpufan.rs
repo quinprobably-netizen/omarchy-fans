@@ -1,5 +1,5 @@
 //! Intel Arc A-series (DG2) GPU fans, driven through the GPU's PCODE fan
-//! table (the `arc-fan` crate). Mainline `xe` only reports their RPM.
+//! table (the `qarc` crate). Mainline `xe` only reports their RPM.
 //!
 //! The daemon treats the card as one more fan channel: each duty becomes a
 //! flat user table (with a firmware-side hot ramp as a safety net), and
@@ -10,9 +10,9 @@
 //! The control loop only posts the duty it wants; the worker applies the
 //! newest one, so a stale request can never overwrite a later one.
 
-use arc_fan::card::{is_dg2, Card};
-use arc_fan::curve::fixed;
-use arc_fan::pcode::Mmio;
+use qarc::card::{is_dg2, Card};
+use qarc::curve::fixed;
+use qarc::mmio::Mmio;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};

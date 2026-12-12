@@ -3,14 +3,6 @@
 version = 4
 
 [[package]]
-name = "arc-fan"
-version = "0.1.0"
-source = "git+https://github.com/quinprobably-netizen/arc-fan?rev=d2f66c111629fae47ac3ee604d578de36f92e730#d2f66c111629fae47ac3ee604d578de36f92e730"
-dependencies = [
- "libc",
-]
-
-[[package]]
 name = "itoa"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -32,8 +24,8 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 name = "omarchy-fans"
 version = "0.1.0"
 dependencies = [
- "arc-fan",
  "libc",
+ "qarc",
  "serde",
  "serde_json",
 ]
@@ -45,6 +37,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "qarc"
+version = "0.2.0"
+source = "git+https://github.com/quinprobably-netizen/qarc?rev=5d3389fd088c00985c1479a70ab044c4e3eee820#5d3389fd088c00985c1479a70ab044c4e3eee820"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

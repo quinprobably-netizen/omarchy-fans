@@ -2,11 +2,11 @@
 Description=Omarchy fan curve daemon
 Documentation=file:///usr/local/share/doc/omarchy-fans/README.md
 After=systemd-modules-load.service
-# arc-fan (standalone Arc fan daemon) writes the same GPU fan table.
-Conflicts=arc-fan.service
-# Ordering makes systemd stop arc-fan (whose ExecStopPost restores the stock
-# curve) before starting us, not concurrently. One direction is enough.
-After=arc-fan.service
+# qarc fan (formerly arc-fan) writes the same GPU fan table.
+Conflicts=qarc-fan.service arc-fan.service
+# Ordering makes systemd stop the other daemon (whose ExecStopPost restores
+# the stock curve) before starting us, not concurrently.
+After=qarc-fan.service arc-fan.service
 
 [Service]
 Type=simple

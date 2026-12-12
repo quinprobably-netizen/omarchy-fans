@@ -6,7 +6,7 @@ Fan curves for motherboard PWM fans and Intel Arc A-series GPU fans, with an [Om
 - **`omarchy-fans`**: CLI. The shell plugin uses it too.
 - **`qqq.fans`**: Omarchy shell plugin. Bar widget with live RPM and temps, profile buttons, and a curve editor you drag.
 
-Only want the GPU part? [arc-fan](https://github.com/quinprobably-netizen/arc-fan) is the Arc fan controller as a standalone tool.
+Only want the GPU part? [qarc](https://github.com/quinprobably-netizen/qarc) is the Arc power and fan tool (`qarc fan`).
 
 Built for a Gigabyte B650M D3HP (ITE IT8689E, in-kernel `it87` driver) with a Ryzen 8000G and an Arc A580. It works with any board whose fan chip exposes `pwmN`/`pwmN_enable` in hwmon.
 
@@ -60,9 +60,9 @@ Mainline `xe` only reports an Arc card's fan RPM. On DG2 (Alchemist: A380, A580,
 
 The protocol was reverse-engineered by [AIVirtuoso/intel-arc-a770-fan-control](https://github.com/AIVirtuoso/intel-arc-a770-fan-control) and verified here on an ASRock A580: 50 % ≈ 1900 rpm, 80 % ≈ 2500, 100 % ≈ 3280. (The Battlemage subcommands from Intel's pending `xe` fan patches do nothing on DG2.)
 
-The mailbox code is the [arc-fan](https://github.com/quinprobably-netizen/arc-fan) crate. Each card gets a worker thread that owns the BAR mapping. The control loop posts the duty it wants and moves on, so a mailbox the driver is holding busy never delays the other fans. The worker always applies the newest duty.
+The mailbox code is the [qarc](https://github.com/quinprobably-netizen/qarc) crate. Each card gets a worker thread that owns the BAR mapping. The control loop posts the duty it wants and moves on, so a mailbox the driver is holding busy never delays the other fans. The worker always applies the newest duty.
 
-`omarchy-fand.service` conflicts with `arc-fan.service`: starting one stops the other, since both write the same table. The `arc-fan` CLI warns if you use it while the daemon runs.
+`omarchy-fand.service` conflicts with `qarc-fan.service`: starting one stops the other, since both write the same table. The `qarc fan` CLI warns if you use it while the daemon runs.
 
 The card shows up as **GPU fan** (`xe/gpu`, role `gpu`) with its own curves on the GPU and VRAM sensors in every profile. By default it may stop when the card is cool, as the stock firmware does (`omarchy-fans fan gpu --no-stop` keeps it spinning). Each duty is sent as a flat table that still ramps to 100 % between 85 and 95 °C. So if the daemon hangs, the card cools itself. Suspend-to-RAM clears the table, so the daemon re-sends it right after a resume, and every 30 s anyway. Hand to BIOS, daemon exit and `omarchy-fand restore` put the stock curve back. Calibration skips the GPU fan (it slews ~50 rpm/s); its 0 % is 40 % duty, the lowest the fans hold without hunting.
 

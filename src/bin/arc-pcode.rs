@@ -9,8 +9,9 @@
 //!   oc-probe           read-only: does this card answer the Arc overclock
 //!                      (VF-curve) PCODE reads? Fixed allowlist, no writes.
 
-use arc_fan::curve::fixed as dg2_flat_table;
-use arc_fan::pcode::{Error as PcodeError, Mmio, PCODE_DATA0, PCODE_DATA1, PCODE_MAILBOX};
+use qarc::curve::fixed as dg2_flat_table;
+use qarc::mmio::Mmio;
+use qarc::pcode::{Error as PcodeError, PCODE_DATA0, PCODE_DATA1, PCODE_MAILBOX};
 use std::path::PathBuf;
 
 fn find_gpu() -> Option<PathBuf> {
