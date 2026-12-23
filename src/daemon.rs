@@ -20,7 +20,7 @@ use crate::gpufan::{self, GpuFan};
 use crate::hwmon::Hwmon;
 use crate::profiles::{self, Profile, PROFILE_ORDER, ROLES};
 use crate::sensor::{self, Sensor, SENSOR_IDS};
-use crate::util::{atomic_write, clamp, group_gid, unix_time};
+use crate::util::{atomic_write, group_gid, unix_time};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -246,16 +246,15 @@ impl Core {
             .collect();
         for pci in gpufan::discover(&self.paths.pci_xe) {
             let chip = self.hw.chip_for_device(&pci, "xe");
-            let gpu = GpuFan::new(pci);
-            let probe = Fan::new_gpu(GpuFan::new(gpu.pci.clone()), chip.clone(), FanConfig::default());
-            let cfg = self.state.fans.get(&probe.id).cloned().unwrap_or_else(|| FanConfig {
+            let mut fan = Fan::new_gpu(GpuFan::new(pci), chip, FanConfig::default());
+            fan.cfg = self.state.fans.get(&fan.id).cloned().unwrap_or_else(|| FanConfig {
                 label: "GPU fan".into(),
                 role: "gpu".into(),
                 // Like the stock firmware curve: silent when the card is cool.
                 allow_stop: true,
                 ..FanConfig::default()
             });
-            self.fans.push(Fan::new_gpu(gpu, chip, cfg));
+            self.fans.push(fan);
         }
     }
 
@@ -406,7 +405,7 @@ impl Core {
 
     pub fn tick(&mut self, now: f64) {
         self.check_resume();
-        let dt = self.last_tick.map_or(self.interval, |l| clamp(now - l, 0.05, 10.0));
+        let dt = self.last_tick.map_or(self.interval, |l| (now - l).clamp(0.05, 10.0));
         self.last_tick = Some(now);
         let prof = self.active_profile();
         if now - self.last_sensor_scan >= SENSOR_RESCAN_SECONDS && self.curve_sensor_missing(&prof) {
@@ -629,9 +628,9 @@ impl Core {
             "tuning" => {
                 let num = |k: &str| req.get(k).and_then(Value::as_f64);
                 let c = &mut self.state.custom;
-                if let Some(v) = num("ramp_up") { c.ramp_up = clamp(v, 1.0, 100.0) }
-                if let Some(v) = num("ramp_down") { c.ramp_down = clamp(v, 0.5, 100.0) }
-                if let Some(v) = num("hysteresis") { c.hysteresis = clamp(v, 0.0, 10.0) }
+                if let Some(v) = num("ramp_up") { c.ramp_up = v.clamp(1.0, 100.0) }
+                if let Some(v) = num("ramp_down") { c.ramp_down = v.clamp(0.5, 100.0) }
+                if let Some(v) = num("hysteresis") { c.hysteresis = v.clamp(0.0, 10.0) }
                 let out = json!({"ramp_up": c.ramp_up, "ramp_down": c.ramp_down, "hysteresis": c.hysteresis});
                 self.save_state();
                 Ok(out)
@@ -772,17 +771,13 @@ impl Daemon {
     }
 
     pub fn handle(&self, req: &Value) -> CmdResult {
-        if req.get("cmd").and_then(Value::as_str) == Some("calibrate") {
-            let ids: Option<Vec<String>> = req.get("fans").and_then(|v| serde_json::from_value(v.clone()).ok());
-            calibrate::start(self, ids)?;
-            return Ok(json!({"calibrating": true}));
+        // These spawn a thread that needs the handle, not just the core.
+        let ids = || req.get("fans").and_then(|v| serde_json::from_value(v.clone()).ok());
+        match req.get("cmd").and_then(Value::as_str) {
+            Some("calibrate") => calibrate::start(self, ids()).map(|()| json!({"calibrating": true})),
+            Some("retest") => calibrate::start_retest(self, ids()).map(|()| json!({"retesting": true})),
+            _ => self.lock().handle(req),
         }
-        if req.get("cmd").and_then(Value::as_str) == Some("retest") {
-            let ids: Option<Vec<String>> = req.get("fans").and_then(|v| serde_json::from_value(v.clone()).ok());
-            calibrate::start_retest(self, ids)?;
-            return Ok(json!({"retesting": true}));
-        }
-        self.lock().handle(req)
     }
 
     pub fn serve(&self) -> std::io::Result<()> {

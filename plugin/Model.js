@@ -141,19 +141,6 @@ function pointsArg(points) {
   return points.map(function(p) { return p[0] + ":" + p[1] }).join(",")
 }
 
-function nearestPoint(points, t, p, maxT, maxP) {
-  var best = -1, bestD = Infinity
-  for (var i = 0; i < points.length; i++) {
-    var dt = (points[i][0] - t) / maxT, dp = (points[i][1] - p) / maxP
-    var d = dt * dt + dp * dp
-    if (d < bestD && Math.abs(points[i][0] - t) <= maxT && Math.abs(points[i][1] - p) <= maxP) {
-      best = i
-      bestD = d
-    }
-  }
-  return best
-}
-
 // A connected fan whose speed ignored PWM at calibration: the BIOS drives it.
 function ignoresPwm(f) {
   return !!f && f.connected === true && f.responsive === false
@@ -231,7 +218,7 @@ if (typeof module !== "undefined") {
     connectedFans: connectedFans, curveTabs: curveTabs, findTab: findTab, interp: interp,
     clonePoints: clonePoints, cpuFanRpm: cpuFanRpm, PROFILE_ICONS: PROFILE_ICONS,
     movePoint: movePoint, addPoint: addPoint, removePoint: removePoint, pointsArg: pointsArg,
-    nearestPoint: nearestPoint, modeLabel: modeLabel, ignoresPwm: ignoresPwm, fanTag: fanTag,
+    modeLabel: modeLabel, ignoresPwm: ignoresPwm, fanTag: fanTag,
     fanHint: fanHint, retestRunning: retestRunning, profileLabel: profileLabel, hasStall: hasStall,
     hasCritical: hasCritical, barLabel: barLabel, tooltip: tooltip, formatTemp: formatTemp,
     T_MIN: T_MIN, T_MAX: T_MAX

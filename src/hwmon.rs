@@ -55,10 +55,6 @@ impl Hwmon {
         hw
     }
 
-    pub fn root(&self) -> &Path {
-        &self.root
-    }
-
     pub fn rescan(&mut self) {
         let mut found: Vec<(String, PathBuf, PathBuf)> = list(&self.root)
             .into_iter()

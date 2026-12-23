@@ -26,10 +26,6 @@ pub fn atomic_write(path: &Path, data: &[u8], mode: u32) -> io::Result<()> {
     fs::rename(&tmp, path)
 }
 
-pub fn clamp(v: f64, lo: f64, hi: f64) -> f64 {
-    v.max(lo).min(hi)
-}
-
 /// Look up a group id in /etc/group without pulling in NSS.
 pub fn group_gid(name: &str) -> Option<u32> {
     let text = fs::read_to_string("/etc/group").ok()?;

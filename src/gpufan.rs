@@ -10,10 +10,9 @@
 //! The control loop only posts the duty it wants; the worker applies the
 //! newest one, so a stale request can never overwrite a later one.
 
-use qarc::card::{is_dg2, Card};
+use qarc::card::Card;
 use qarc::curve::fixed;
 use qarc::mmio::Mmio;
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -36,19 +35,7 @@ const RELEASE_WAIT: Duration = Duration::from_secs(4);
 /// DG2 cards bound to `xe`: PCI device directories under `pci_root`
 /// (normally /sys/bus/pci/drivers/xe).
 pub fn discover(pci_root: &Path) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = fs::read_dir(pci_root)
-        .map(|rd| rd.flatten().map(|e| e.path()).collect::<Vec<_>>())
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|p| p.join("resource0").exists())
-        .filter(|p| {
-            read_text(&p.join("device"))
-                .and_then(|d| u16::from_str_radix(d.trim_start_matches("0x"), 16).ok())
-                .is_some_and(is_dg2)
-        })
-        .collect();
-    out.sort();
-    out
+    qarc::card::find_in(pci_root).into_iter().map(|c| c.dir).collect()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -202,6 +189,14 @@ fn commit(mmio: &mut Option<Mmio>, pci: &Path, points: &[(u8, u8)]) -> Result<()
     r
 }
 
+/// Write the stock curve, waking a runtime-suspended card to do it, so it is
+/// never left on our table.
+fn restore_stock(mmio: &mut Option<Mmio>, pci: &Path) -> Result<(), String> {
+    Card { dir: pci.to_path_buf() }
+        .awake(|| commit(mmio, pci, &[]))
+        .unwrap_or_else(|e| Err(format!("runtime PM: {e}")))
+}
+
 /// Worker: apply the newest request, refresh it every `REFRESH`, retry
 /// failures every `RETRY`.
 fn work(pci: &Path, sh: &Shared) {
@@ -233,10 +228,7 @@ fn work(pci: &Path, sh: &Shared) {
         (st.busy, st.resend) = (true, false);
         drop(st);
         let result = match want {
-            // Restoring stock wakes the card, so it is never left on our table.
-            Want::Stock => Card { dir: pci.to_path_buf() }
-                .awake(|| commit(&mut mmio, pci, &[]))
-                .unwrap_or_else(|e| Err(format!("runtime PM: {e}"))),
+            Want::Stock => restore_stock(&mut mmio, pci),
             // Suspended: not a failure; try again once it is back.
             Want::Duty(_) if !awake(pci) => Err(String::new()),
             Want::Duty(_) => commit(&mut mmio, pci, &table(want)),
@@ -263,15 +255,10 @@ pub fn pct_for_pwm(pwm: i64) -> u8 {
     ((pwm.clamp(0, 255) * 100 + 127) / 255) as u8
 }
 
-/// Restore the stock curve on every DG2 card (systemd ExecStopPost), waking
-/// a runtime-suspended card to do it.
+/// Restore the stock curve on every DG2 card (systemd ExecStopPost).
 pub fn restore_all(pci_root: &Path) {
     for pci in discover(pci_root) {
-        let mut mmio = None;
-        let r = Card { dir: pci.clone() }
-            .awake(|| commit(&mut mmio, &pci, &[]))
-            .unwrap_or_else(|e| Err(format!("runtime PM: {e}")));
-        if let Err(e) = r {
+        if let Err(e) = restore_stock(&mut None, &pci) {
             eprintln!("warning: GPU fan {}: {e}", pci.display());
         }
     }

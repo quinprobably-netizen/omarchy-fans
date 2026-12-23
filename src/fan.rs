@@ -2,7 +2,6 @@
 
 use crate::curve::{interp, Point};
 use crate::gpufan::{GpuFan, GPU_FLOOR_PWM};
-use crate::util::clamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -161,7 +160,7 @@ impl Fan {
     /// Map 0-100% onto PWM. Calibrated fans are linear in RPM between their
     /// floor speed and full speed; uncalibrated fans are linear in duty.
     pub fn pwm_for(&self, percent: f64) -> i64 {
-        let percent = clamp(percent, 0.0, 100.0);
+        let percent = percent.clamp(0.0, 100.0);
         let floor = self.floor_pwm() as f64;
         if let Some(cal) = self.cfg.calibration.as_ref().filter(|c| !c.table.is_empty()) {
             let mut pts: Vec<Point> = vec![[floor, interp(&cal.table, floor)]];

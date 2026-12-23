@@ -23,7 +23,7 @@ const STEPS_DOWN: [i64; 17] = [255, 230, 205, 180, 160, 140, 120, 105, 90, 80, 7
 
 pub fn start(d: &Daemon, ids: Option<Vec<String>>) -> Result<(), String> {
     // GPU fans slew too slowly (~50 rpm/s) for the sweep and need no table.
-    let idxs = begin(d, ids.as_deref(), "calibrate", |f| !f.is_gpu())?;
+    let idxs = begin(d, ids.as_deref(), "calibrate", "no fans to calibrate", |f| !f.is_gpu())?;
     let d = d.clone();
     thread::spawn(move || run(&d, &idxs));
     Ok(())
@@ -36,8 +36,7 @@ pub fn start(d: &Daemon, ids: Option<Vec<String>>) -> Result<(), String> {
 /// full calibration and go onto their curves; the rest stay with the BIOS.
 /// The daemon runs this at every start.
 pub fn start_retest(d: &Daemon, ids: Option<Vec<String>>) -> Result<(), String> {
-    let idxs = begin(d, ids.as_deref(), "retest", |f| f.connected() && !f.responsive())
-        .map_err(|e| if e == "no fans to retest" { "no fans that ignore PWM to re-test".to_string() } else { e })?;
+    let idxs = begin(d, ids.as_deref(), "retest", "no fans that ignore PWM to re-test", |f| f.connected() && !f.responsive())?;
     let d = d.clone();
     thread::spawn(move || run_retest(&d, &idxs));
     Ok(())
@@ -45,7 +44,7 @@ pub fn start_retest(d: &Daemon, ids: Option<Vec<String>>) -> Result<(), String> 
 
 /// Claim the selected, enabled fans for a calibration-style run. Only
 /// these fans leave the control loop; the others stay on their curves.
-fn begin(d: &Daemon, ids: Option<&[String]>, kind: &str, pick: impl Fn(&Fan) -> bool) -> Result<Vec<usize>, String> {
+fn begin(d: &Daemon, ids: Option<&[String]>, kind: &str, none: &str, pick: impl Fn(&Fan) -> bool) -> Result<Vec<usize>, String> {
     let mut core = d.lock();
     if core.calibration.is_some() {
         return Err("calibration already running".into());
@@ -61,7 +60,7 @@ fn begin(d: &Daemon, ids: Option<&[String]>, kind: &str, pick: impl Fn(&Fan) -> 
         })
         .collect();
     if idxs.is_empty() {
-        return Err(format!("no fans to {kind}"));
+        return Err(none.into());
     }
     core.calibration = Some(CalProgress {
         kind: kind.into(),

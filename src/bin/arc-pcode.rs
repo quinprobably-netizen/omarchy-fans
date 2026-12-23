@@ -9,6 +9,7 @@
 //!   oc-probe           read-only: does this card answer the Arc overclock
 //!                      (VF-curve) PCODE reads? Fixed allowlist, no writes.
 
+use qarc::card::Card;
 use qarc::curve::fixed as dg2_flat_table;
 use qarc::mmio::Mmio;
 use qarc::pcode::{Error as PcodeError, PCODE_DATA0, PCODE_DATA1, PCODE_MAILBOX};
@@ -109,14 +110,11 @@ fn show(name: &str, r: Result<(u32, u32), PcodeError>) -> Option<u32> {
     }
 }
 
-
-
-
 /// Read-only: sample the fan register block while the fan cycles and print
 /// every register that changes, next to the measured RPM.
 fn scan(m: &Mmio) {
     let offs: Vec<usize> = (0x138100..0x138200).step_by(4).collect();
-    let mut first: Vec<u32> = offs.iter().map(|&o| m.read32(o)).collect();
+    let first: Vec<u32> = offs.iter().map(|&o| m.read32(o)).collect();
     let mut rows = Vec::new();
     let mut prev_tach = m.read32(0x138140);
     for i in 0..90 {
@@ -128,7 +126,6 @@ fn scan(m: &Mmio) {
         rows.push((i, rpm, m.read32(0x145978) & 0xff, vals));
     }
     let changing: Vec<usize> = (0..offs.len()).filter(|&k| rows.iter().any(|r| r.3[k] != first[k])).collect();
-    first.clear();
     print!("  t    rpm  °C");
     for &k in &changing { print!(" {:>10x}", offs[k]); }
     println!();
@@ -176,7 +173,7 @@ fn corr(m: &Mmio, secs: f64, lo: usize, hi: usize) {
         let off_min = off.iter().map(|s| s[k]).min().unwrap();
         let off_max = off.iter().map(|s| s[k]).max().unwrap();
         let disjoint = on_min > off_max || off_min > on_max;
-        if disjoint || (mon - moff).abs() > 0.0 && (on_max - on_min < 0x100 || off_max - off_min < 0x100) && mon != moff {
+        if disjoint || mon != moff && (on_max - on_min < 0x100 || off_max - off_min < 0x100) {
             cands.push((disjoint, offs[k], on_min, on_max, off_min, off_max));
         }
     }
@@ -204,8 +201,7 @@ fn report(r: Result<(), String>) {
 }
 
 fn hwmon_rpm(dev: &std::path::Path) -> Option<i64> {
-    let hw = std::fs::read_dir(dev.join("hwmon")).ok()?.flatten().next()?.path();
-    std::fs::read_to_string(hw.join("fan1_input")).ok()?.trim().parse().ok()
+    Card { dir: dev.to_path_buf() }.rpm()
 }
 
 /// Live check: stock -> 50% -> 80% -> 40% -> stock, logging RPM.

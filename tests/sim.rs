@@ -36,7 +36,6 @@ struct FakeHw {
     k10: PathBuf,
     xe: PathBuf,
     it: PathBuf,
-    spinning: Arc<Mutex<[bool; 3]>>,
     /// Header 4 ignores PWM (3-pin fan, header in PWM mode). Clearing it is
     /// the BIOS switch to Voltage mode: duty then sets the fan's voltage.
     deaf4: Arc<AtomicBool>,
@@ -96,12 +95,12 @@ impl FakeHw {
         let files: Vec<(&str, String)> = files.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
         let it = mk("hwmon2", "it8689", &files);
 
-        let spinning = Arc::new(Mutex::new([true; 3]));
         let stop = Arc::new(AtomicBool::new(false));
         let deaf4 = Arc::new(AtomicBool::new(true));
         let sim = {
-            let (it, spinning, stop, deaf4) = (it.clone(), spinning.clone(), stop.clone(), deaf4.clone());
+            let (it, stop, deaf4) = (it.clone(), stop.clone(), deaf4.clone());
             thread::spawn(move || {
+                let mut spinning = [true; 3];
                 while !stop.load(Ordering::Relaxed) {
                     for i in 0..3 {
                         let n = i + 1;
@@ -110,7 +109,7 @@ impl FakeHw {
                         let (Some(e), Some(p)) = (enable, pwm) else { continue };
                         let (Ok(e), Ok(p)) = (e.trim().parse::<i64>(), p.trim().parse::<i64>()) else { continue };
                         let p = if e == 1 { p } else { 255 };
-                        let rpm = rpm_for(&mut spinning.lock().unwrap(), i, p);
+                        let rpm = rpm_for(&mut spinning, i, p);
                         w(&it.join(format!("fan{n}_input")), rpm);
                     }
                     // Header 4: a fan the driver cannot steer (as on Gigabyte
@@ -130,7 +129,7 @@ impl FakeHw {
                 }
             })
         };
-        FakeHw { root, k10, xe, it, spinning, deaf4, stop, sim: Some(sim) }
+        FakeHw { root, k10, xe, it, deaf4, stop, sim: Some(sim) }
     }
 
     fn cpu(&self, c: f64) {
@@ -146,9 +145,7 @@ impl FakeHw {
         r(&self.it.join(format!("pwm{n}_enable")))
     }
     fn rpm_at(&self, n: usize, pwm: i64) -> i64 {
-        let mut s = [true; 3];
-        let _ = &self.spinning;
-        rpm_for(&mut s, n - 1, pwm)
+        rpm_for(&mut [true; 3], n - 1, pwm)
     }
 }
 
@@ -328,13 +325,9 @@ impl Rig {
             })
         };
         self.cmd(req).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while self.d.lock().calibration.is_some() && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(20));
-        }
+        finish_calibration(self, || {});
         stop.store(true, Ordering::Relaxed);
         ticker.join().unwrap();
-        assert!(self.d.lock().calibration.is_none(), "calibration did not finish");
     }
 }
 
@@ -565,18 +558,8 @@ fn socket_roundtrip() {
     let rig = Rig::new();
     let d = rig.d.clone();
     thread::spawn(move || d.serve());
-    let sock = rig.paths.socket();
-    for _ in 0..200 {
-        if sock.exists() {
-            break;
-        }
-        thread::sleep(Duration::from_millis(5));
-    }
-    let mut s = UnixStream::connect(&sock).unwrap();
-    s.write_all(b"{\"cmd\":\"profile\",\"name\":\"silent\"}\n").unwrap();
-    let mut line = String::new();
-    BufReader::new(s).read_line(&mut line).unwrap();
-    let reply: Value = serde_json::from_str(&line).unwrap();
+    let sock = wait_for_socket(&rig);
+    let reply = request(&sock, r#"{"cmd":"profile","name":"silent"}"#);
     assert_eq!(reply["ok"], true, "{reply}");
     assert_eq!(rig.d.lock().state.profile, "silent");
     let status: Value = serde_json::from_slice(&fs::read(rig.paths.status_file()).unwrap()).unwrap();
@@ -795,10 +778,7 @@ fn other_fans_stay_on_curve_while_one_calibrates() {
     // balanced cpu curve at 75 °C -> 65 %
     assert!(rig.fan(0, |f| f.percent.is_some_and(|p| p > 60.0)), "CPU fan must keep following its curve");
     assert!(rig.fan(2, |f| f.percent.is_none()), "fan under calibration is left alone");
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while rig.d.lock().calibration.is_some() && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(20));
-    }
+    finish_calibration(&rig, || {});
     assert!(rig.fan(2, |f| f.calibrated()));
     assert!(!rig.fan(0, |f| f.calibrated()), "only the selected fan is calibrated");
 }
