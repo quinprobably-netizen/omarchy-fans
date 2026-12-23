@@ -1049,3 +1049,16 @@ fn invalid_saved_curves_and_tuning_are_not_used() {
         assert!(f.percent.unwrap() > 50.0, "{}: {:?}", f.id, f.percent);
     }
 }
+
+#[test]
+fn a_write_failure_hands_the_channel_back() {
+    let rig = Rig::new();
+    let t = rig.ticks(3, 1000.0);
+    let pwm1 = rig.hw.it.join("pwm1");
+    fs::remove_file(&pwm1).unwrap();
+    fs::create_dir(&pwm1).unwrap(); // every write to the duty now fails
+    rig.hw.cpu(95.0);
+    rig.ticks(1, t);
+    assert!(rig.fan(0, |f| f.reason.starts_with("write failed")));
+    assert_eq!(rig.hw.enable(1), 2, "frozen in manual at the old duty");
+}

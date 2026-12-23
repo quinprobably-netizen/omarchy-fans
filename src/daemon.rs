@@ -311,24 +311,28 @@ impl Core {
         if fan.written_pwm == Some(value) && hw.read(&fan.chip, &enable) == Some(1) {
             return Ok(());
         }
-        let mut new_original = false;
-        if fan.original_enable.is_none() {
+        let new_original = fan.original_enable.is_none();
+        if new_original {
             // Never hand back "manual": that would leave the fan frozen.
             fan.original_enable = Some(match hw.read(&fan.chip, &enable) {
                 Some(1) | None => 2,
                 Some(m) => m,
             });
-            new_original = true;
         }
         if hw.read(&fan.chip, &enable) != Some(1) {
             hw.write(&fan.chip, &enable, 1)?;
         }
-        hw.write(&fan.chip, &fan.pwm, value)?;
+        let written = hw.write(&fan.chip, &fan.pwm, value);
         fan.written_pwm = Some(value);
         if new_original {
             self.save_originals();
         }
-        Ok(())
+        if written.is_err() {
+            // Left in manual, the fan would sit at its old duty however hot
+            // things get: the firmware is the better owner.
+            self.release(idx);
+        }
+        written
     }
 
     pub fn release(&mut self, idx: usize) {
