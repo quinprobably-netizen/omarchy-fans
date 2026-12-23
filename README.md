@@ -94,7 +94,7 @@ Profiles: **Silent**, **Balanced** (default), **Performance**, **Full**, and **C
 - After a resume from suspend, every fan setting is written again. Every tick also checks that each channel is still in manual mode, and takes it back if the firmware reclaimed it.
 - A fan commanded to spin that reads 0 RPM is flagged STALLED, and the bar widget turns red.
 - On exit, crash, or `systemctl stop`, every channel goes back to the BIOS's automatic mode (`ExecStopPost=omarchy-fand restore`).
-- Calibration aborts and restores the curves if the CPU gets warm (80 °C). Fans that are not being calibrated stay on their curves meanwhile.
+- Calibration aborts and restores the curves if the CPU gets warm (80 °C), a sensor stops reading, the machine suspends, or a fan in the run is disabled or handed to the BIOS. Fans that are not being calibrated stay on their curves meanwhile.
 - **Hand to BIOS** (or `omarchy-fans auto`) gives control back to the motherboard at any time.
 - The control socket is limited to the `wheel` group and serves at most 16 clients at once. The status file is world-readable.
 

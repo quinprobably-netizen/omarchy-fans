@@ -136,6 +136,8 @@ pub struct Core {
     pub sensors: Vec<Sensor>,
     pub fans: Vec<Fan>,
     pub calibration: Option<CalProgress>,
+    /// Why the running calibration has to give up (checked by its thread).
+    pub(crate) calibration_abort: Option<&'static str>,
     pub message: String,
     pub interval: f64,
     /// Tests shrink calibration waits with this.
@@ -170,6 +172,7 @@ impl Core {
             sensors: Vec::new(),
             fans: Vec::new(),
             calibration: None,
+            calibration_abort: None,
             message: String::new(),
             interval,
             time_scale: 1.0,
@@ -375,11 +378,18 @@ impl Core {
     /// The machine was suspended: the Super I/O and the GPU may have dropped
     /// what we wrote, so write everything again.
     pub fn on_resume(&mut self) {
+        self.abort_calibration("suspended during the run");
         for fan in &mut self.fans {
             match &fan.gpu {
                 Some(g) => g.resend(),
                 None => fan.written_pwm = None,
             }
+        }
+    }
+
+    fn abort_calibration(&mut self, why: &'static str) {
+        if self.calibration.is_some() {
+            self.calibration_abort = Some(why);
         }
     }
 
@@ -579,6 +589,7 @@ impl Core {
                 }
                 self.state.mode = mode.into();
                 if mode == "auto" {
+                    self.abort_calibration("fans handed to the BIOS");
                     self.release_all();
                 }
                 self.save_state();
@@ -643,6 +654,9 @@ impl Core {
                 if let Some(en) = req.get("enabled").and_then(Value::as_bool) {
                     self.fans[i].cfg.enabled = en;
                     if !en {
+                        if self.calibration.as_ref().is_some_and(|c| c.fans.contains(&self.fans[i].id)) {
+                            self.abort_calibration("fan disabled");
+                        }
                         self.release(i);
                     }
                 }

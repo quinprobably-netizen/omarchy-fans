@@ -945,3 +945,75 @@ fn gpu_curve_is_editable() {
     assert!((68..=72).contains(&pct), "50% of the 40..100% range is 70%, got {pct}");
 }
 
+// ---- failure paths ----------------------------------------------------------
+
+/// Wait for a running calibration to end, calling `each` while it runs.
+fn finish_calibration(rig: &Rig, mut each: impl FnMut()) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while rig.d.lock().calibration.is_some() {
+        assert!(Instant::now() < deadline, "calibration did not finish");
+        each();
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn message(rig: &Rig) -> String {
+    rig.d.lock().message.clone()
+}
+
+#[test]
+fn calibration_aborts_when_the_cpu_sensor_is_lost() {
+    let rig = Rig::new();
+    rig.ticks(3, 1000.0);
+    fs::remove_file(rig.hw.k10.join("temp1_input")).unwrap();
+    rig.calibrate();
+    assert!(message(&rig).contains("CPU sensor lost"), "{}", message(&rig));
+    assert!(!rig.fan(0, |f| f.calibrated()));
+}
+
+#[test]
+fn hand_to_bios_during_calibration_sticks() {
+    let rig = Rig::new();
+    rig.ticks(3, 1000.0);
+    rig.cmd(json!({"cmd": "calibrate"})).unwrap();
+    rig.cmd(json!({"cmd": "mode", "mode": "auto"})).unwrap();
+    finish_calibration(&rig, || {
+        for n in 1..=3 {
+            assert_eq!(rig.hw.enable(n), 2, "fan {n} taken back from the BIOS");
+        }
+    });
+    assert!(message(&rig).contains("handed to the BIOS"), "{}", message(&rig));
+}
+
+#[test]
+fn disabling_a_fan_during_calibration_releases_it() {
+    let rig = Rig::new();
+    rig.ticks(3, 1000.0);
+    rig.cmd(json!({"cmd": "calibrate"})).unwrap();
+    rig.cmd(json!({"cmd": "fan", "id": "pwm1", "enabled": false})).unwrap();
+    finish_calibration(&rig, || {});
+    assert_eq!(rig.hw.enable(1), 2, "a disabled fan belongs to the BIOS");
+}
+
+#[test]
+fn stopping_during_calibration_leaves_no_fan_in_manual() {
+    let rig = Rig::new();
+    rig.ticks(3, 1000.0);
+    rig.cmd(json!({"cmd": "calibrate"})).unwrap();
+    rig.d.request_stop();
+    finish_calibration(&rig, || {});
+    for n in 1..=3 {
+        assert_eq!(rig.hw.enable(n), 2, "fan {n}");
+    }
+}
+
+#[test]
+fn suspend_during_calibration_discards_the_run() {
+    let rig = Rig::new();
+    rig.ticks(3, 1000.0);
+    rig.cmd(json!({"cmd": "calibrate"})).unwrap();
+    rig.d.lock().on_resume();
+    finish_calibration(&rig, || {});
+    assert!(message(&rig).contains("suspended"), "{}", message(&rig));
+    assert!(!rig.fan(0, |f| f.calibrated()));
+}

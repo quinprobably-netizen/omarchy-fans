@@ -13,7 +13,7 @@
 //! the run aborts and fans return to their curves.
 
 use crate::curve::{interp, Point};
-use crate::daemon::{CalProgress, Daemon};
+use crate::daemon::{CalProgress, Core, Daemon};
 use crate::fan::{Calibration, Fan};
 use std::collections::BTreeMap;
 use std::thread;
@@ -69,6 +69,7 @@ fn begin(d: &Daemon, ids: Option<&[String]>, kind: &str, pick: impl Fn(&Fan) -> 
         progress: 0.0,
         fans: idxs.iter().map(|&i| core.fans[i].id.clone()).collect(),
     });
+    core.calibration_abort = None;
     core.message.clear();
     Ok(idxs)
 }
@@ -92,8 +93,17 @@ impl Measured {
     }
 }
 
+/// Reasons to give the fans up, checked under the lock before every write.
+fn interrupted(d: &Daemon, core: &Core) -> Result<(), String> {
+    if d.stopping() {
+        return Err("daemon stopping".into());
+    }
+    core.calibration_abort.map_or(Ok(()), |why| Err(why.into()))
+}
+
 fn set_all(d: &Daemon, idxs: &[usize], pwm: i64, step: &str) -> Result<(), String> {
     let mut core = d.lock();
+    interrupted(d, &core)?;
     if let Some(c) = core.calibration.as_mut() {
         c.step = step.into();
     }
@@ -108,13 +118,15 @@ fn wait(d: &Daemon, seconds: f64, progress: f64) -> Result<(), String> {
     let scale = d.lock().time_scale;
     let end = Instant::now() + Duration::from_secs_f64(seconds * scale);
     loop {
-        if d.stopping() {
-            return Err("daemon stopping".into());
-        }
         {
             let mut core = d.lock();
+            interrupted(d, &core)?;
             if let Some(c) = core.calibration.as_mut() {
                 c.progress = progress;
+            }
+            // A lost sensor's last reading says nothing about the heat now.
+            if let Some(s) = core.sensors.iter().find(|s| s.lost() && (s.id == "cpu" || s.raw.is_some())) {
+                return Err(format!("{} sensor lost", s.label));
             }
             if let Some(s) = core.sensors.iter().find(|s| s.raw.is_some_and(|r| r >= (s.critical - 10.0).min(85.0))) {
                 return Err(format!("{} too hot ({:.0}°C)", s.label, s.raw.unwrap_or(0.0)));
@@ -261,7 +273,8 @@ fn finish(
     for &i in idxs {
         core.fans[i].percent = None;
         core.fans[i].written_pwm = None;
-        if curve_mode && core.fans[i].controllable() {
+        let fan = &core.fans[i];
+        if curve_mode && !d.stopping() && fan.cfg.enabled && fan.controllable() {
             // Full speed until the next tick puts it back on its curve.
             let _ = core.set_pwm(i, 255);
         } else {

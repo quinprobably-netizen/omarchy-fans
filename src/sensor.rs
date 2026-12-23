@@ -114,6 +114,11 @@ impl Sensor {
         });
     }
 
+    /// Reads are failing and the failsafe applies (not merely not read yet).
+    pub fn lost(&self) -> bool {
+        self.failures > 0 && !self.ok
+    }
+
     pub fn is_critical(&self) -> bool {
         self.raw.is_some_and(|r| r >= self.critical)
     }
