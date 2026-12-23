@@ -186,10 +186,23 @@ impl Core {
     }
 
     fn load_state(paths: &Paths) -> State {
-        let mut state: State = fs::read(paths.state_file())
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let file = paths.state_file();
+        let parsed = match fs::read(&file) {
+            Ok(data) => serde_json::from_slice(&data).map_err(|e| {
+                // The next save replaces the file, and every calibration in it.
+                let kept = file.with_extension("json.bad");
+                match atomic_write(&kept, &data, 0o644) {
+                    Ok(()) => format!("{e}; kept as {}", kept.display()),
+                    Err(w) => format!("{e}; it could not be kept: {w}"),
+                }
+            }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(State::default()),
+            Err(e) => Err(e.to_string()),
+        };
+        let mut state = parsed.unwrap_or_else(|e| {
+            eprintln!("warning: starting from the default settings, {} is not usable: {e}", file.display());
+            State::default()
+        });
         state.custom.label = "Custom".into();
         sanitise_custom(&mut state.custom);
         if !PROFILE_ORDER.contains(&state.profile.as_str()) {

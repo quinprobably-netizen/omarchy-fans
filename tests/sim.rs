@@ -1046,6 +1046,20 @@ fn invalid_saved_curves_and_tuning_are_not_used() {
 }
 
 #[test]
+fn a_damaged_state_file_is_kept_aside() {
+    // Cut short: the daemon starts from the defaults, and its next save
+    // would write over the calibration of every fan.
+    let rig = Rig::new();
+    rig.cmd(json!({"cmd": "fan", "id": "pwm2", "label": "Front intake"})).unwrap();
+    let mut saved = fs::read(rig.paths.state_file()).unwrap();
+    saved.truncate(saved.len() - 5);
+    fs::write(rig.paths.state_file(), &saved).unwrap();
+    let d2 = Daemon::new(rig.paths.clone(), 1.0);
+    d2.handle(&json!({"cmd": "profile", "name": "silent"})).unwrap();
+    assert_eq!(fs::read(rig.paths.state_dir.join("state.json.bad")).unwrap(), saved);
+}
+
+#[test]
 fn cli_does_not_report_a_dead_daemons_status_as_live() {
     let rig = Rig::new();
     fs::write(rig.paths.status_file(), json!({"time": 1, "profile": "silent", "sensors": [], "fans": []}).to_string()).unwrap();
