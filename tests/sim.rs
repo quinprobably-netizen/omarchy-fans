@@ -597,7 +597,9 @@ fn wait_for_socket(rig: &Rig) -> std::path::PathBuf {
 
 fn request(sock: &Path, req: &str) -> Value {
     let mut s = UnixStream::connect(sock).unwrap();
-    s.write_all(format!("{req}\n").as_bytes()).unwrap();
+    // A "busy" daemon replies and hangs up without reading, so the write may
+    // fail; the reply is still there.
+    let _ = s.write_all(format!("{req}\n").as_bytes());
     let mut line = String::new();
     BufReader::new(s).read_line(&mut line).unwrap();
     serde_json::from_str(&line).unwrap()
