@@ -1017,3 +1017,35 @@ fn suspend_during_calibration_discards_the_run() {
     assert!(message(&rig).contains("suspended"), "{}", message(&rig));
     assert!(!rig.fan(0, |f| f.calibrated()));
 }
+
+#[test]
+fn saving_keeps_settings_of_fans_that_are_absent_this_boot() {
+    let rig = Rig::new();
+    rig.cmd(json!({"cmd": "fan", "id": "pwm2", "label": "Front intake"})).unwrap();
+    // Next boot the Super I/O driver fails to load.
+    fs::remove_dir_all(&rig.hw.it).unwrap();
+    let d2 = Daemon::new(rig.paths.clone(), 1.0);
+    d2.handle(&json!({"cmd": "profile", "name": "silent"})).unwrap();
+    let saved: Value = serde_json::from_slice(&fs::read(rig.paths.state_file()).unwrap()).unwrap();
+    assert_eq!(saved["fans"]["it8689/pwm2"]["label"], "Front intake");
+}
+
+#[test]
+fn invalid_saved_curves_and_tuning_are_not_used() {
+    // A hand-edited state.json: empty curve, and a ramp that only slows fans.
+    let rig = Rig::new();
+    let mut custom = omarchy_fans::profiles::default_custom();
+    custom.ramp_up = -5.0;
+    custom.curves.get_mut("cpu").unwrap().insert("cpu".into(), Vec::new());
+    custom.curves.get_mut("case").unwrap().clear();
+    fs::create_dir_all(&rig.paths.state_dir).unwrap();
+    fs::write(rig.paths.state_file(), json!({"profile": "custom", "custom": custom}).to_string()).unwrap();
+    let d2 = Daemon::new(rig.paths.clone(), 1.0);
+    d2.tick(1000.0);
+    rig.hw.cpu(85.0);
+    (1..100).for_each(|k| d2.tick(1000.0 + k as f64));
+    let core = d2.lock();
+    for f in &core.fans[..2] {
+        assert!(f.percent.unwrap() > 50.0, "{}: {:?}", f.id, f.percent);
+    }
+}

@@ -191,12 +191,7 @@ impl Core {
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
         state.custom.label = "Custom".into();
-        // Custom profiles saved before GPU fan support get the default GPU curve.
-        if !state.custom.curves.contains_key("gpu")
-            && let Some(c) = profiles::default_custom().curves.get("gpu")
-        {
-            state.custom.curves.insert("gpu".into(), c.clone());
-        }
+        sanitise_custom(&mut state.custom);
         if !PROFILE_ORDER.contains(&state.profile.as_str()) {
             state.profile = "balanced".into();
         }
@@ -207,7 +202,9 @@ impl Core {
     }
 
     pub fn save_state(&mut self) {
-        self.state.fans = self.fans.iter().map(|f| (f.id.clone(), f.cfg.clone())).collect();
+        // Extend, never replace: a fan whose driver did not load this boot
+        // keeps its calibration and settings.
+        self.state.fans.extend(self.fans.iter().map(|f| (f.id.clone(), f.cfg.clone())));
         let res = fs::create_dir_all(&self.paths.state_dir).and_then(|_| {
             let data = serde_json::to_vec_pretty(&self.state).expect("state serialises");
             atomic_write(&self.paths.state_file(), &data, 0o644)
@@ -679,6 +676,41 @@ impl Core {
                 }))
             }
             other => Err(format!("unknown command {other:?}")),
+        }
+    }
+}
+
+/// state.json can be edited by hand: hold the custom profile to the limits the
+/// commands enforce, falling back to the default curves.
+fn sanitise_custom(custom: &mut Profile) {
+    let default = profiles::default_custom();
+    custom.label = "Custom".into();
+    custom.ramp_up = custom.ramp_up.clamp(1.0, 100.0);
+    custom.ramp_down = custom.ramp_down.clamp(0.5, 100.0);
+    custom.hysteresis = custom.hysteresis.clamp(0.0, 10.0);
+    for (role, curves) in &mut custom.curves {
+        curves.retain(|sensor, points| match curve::validate(points) {
+            Ok(clean) => {
+                *points = clean;
+                true
+            }
+            Err(e) => {
+                eprintln!("warning: saved {role}/{sensor} curve ignored: {e}");
+                match default.curves.get(role).and_then(|c| c.get(sensor)) {
+                    Some(d) => {
+                        points.clone_from(d);
+                        true
+                    }
+                    None => false,
+                }
+            }
+        });
+    }
+    // Also covers profiles saved before GPU fan support.
+    for (role, curves) in default.curves {
+        let saved = custom.curves.entry(role).or_default();
+        if saved.is_empty() {
+            *saved = curves;
         }
     }
 }
