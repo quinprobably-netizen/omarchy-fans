@@ -1,5 +1,6 @@
 //! omarchy-fans: control the omarchy-fand fan-curve daemon.
 
+use omarchy_fans::util::unix_time;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -61,10 +62,12 @@ fn call(req: Value) -> Value {
 }
 
 /// The status file is world-readable, so reading never needs the socket.
+/// A stale one outlives a dead daemon, so ask the socket then.
 fn read_status() -> Value {
     std::fs::read(run_dir().join("status.json"))
         .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .filter(|st| num(&st["time"]).is_some_and(|t| unix_time() - t < 10.0))
         .unwrap_or_else(|| call(json!({"cmd": "status"})))
 }
 

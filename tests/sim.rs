@@ -1031,6 +1031,19 @@ fn saving_keeps_settings_of_fans_that_are_absent_this_boot() {
 }
 
 #[test]
+fn a_write_failure_hands_the_channel_back() {
+    let rig = Rig::new();
+    let t = rig.ticks(3, 1000.0);
+    let pwm1 = rig.hw.it.join("pwm1");
+    fs::remove_file(&pwm1).unwrap();
+    fs::create_dir(&pwm1).unwrap(); // every write to the duty now fails
+    rig.hw.cpu(95.0);
+    rig.ticks(1, t);
+    assert!(rig.fan(0, |f| f.reason.starts_with("write failed")));
+    assert_eq!(rig.hw.enable(1), 2, "frozen in manual at the old duty");
+}
+
+#[test]
 fn invalid_saved_curves_and_tuning_are_not_used() {
     // A hand-edited state.json: empty curve, and a ramp that only slows fans.
     let rig = Rig::new();
@@ -1051,14 +1064,14 @@ fn invalid_saved_curves_and_tuning_are_not_used() {
 }
 
 #[test]
-fn a_write_failure_hands_the_channel_back() {
+fn cli_does_not_report_a_dead_daemons_status_as_live() {
     let rig = Rig::new();
-    let t = rig.ticks(3, 1000.0);
-    let pwm1 = rig.hw.it.join("pwm1");
-    fs::remove_file(&pwm1).unwrap();
-    fs::create_dir(&pwm1).unwrap(); // every write to the duty now fails
-    rig.hw.cpu(95.0);
-    rig.ticks(1, t);
-    assert!(rig.fan(0, |f| f.reason.starts_with("write failed")));
-    assert_eq!(rig.hw.enable(1), 2, "frozen in manual at the old duty");
+    fs::write(rig.paths.status_file(), json!({"time": 1, "profile": "silent", "sensors": [], "fans": []}).to_string()).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_omarchy-fans"))
+        .env("OMARCHY_FANS_RUN", &rig.paths.run_dir)
+        .arg("status")
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("daemon not running"));
 }
